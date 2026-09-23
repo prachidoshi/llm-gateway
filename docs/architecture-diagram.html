@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>LLM Gateway — Architecture</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #f7f8fa; font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .wrap { padding: 28px 32px; }
+  h1 { font-size: 20px; margin: 0 0 2px 0; color: #0f172a; }
+  .sub { font-size: 12.5px; color: #64748b; margin: 0 0 18px 0; }
+  svg { display: block; }
+  .box-title { font-size: 14px; font-weight: 600; fill: #ffffff; }
+  .box-sub { font-size: 10.5px; fill: rgba(255,255,255,0.88); }
+  .edge-label { font-size: 10.5px; fill: #334155; }
+  .edge-label-bg { fill: #f7f8fa; }
+  .container-label { font-size: 11.5px; font-weight: 600; fill: #7c3aed; }
+  path.edge { fill: none; stroke: #94a3b8; stroke-width: 1.6; }
+  .legend-swatch { rx: 3; }
+  .legend-text { font-size: 11px; fill: #334155; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LLM Gateway — System Architecture</h1>
+  <p class="sub">FastAPI gateway routing chat completion requests across model providers, with caching, cost/latency observability, and rate limiting.</p>
+
+  <svg viewBox="0 0 1200 640" width="1200" height="640">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"></path>
+      </marker>
+    </defs>
+
+    <!-- ===== EDGES (drawn first, under boxes) ===== -->
+    <!-- Client -> Gateway -->
+    <path class="edge" marker-end="url(#arrow)" d="M600,72 L600,108"></path>
+
+    <!-- Gateway <-> Redis -->
+    <path class="edge" marker-end="url(#arrow)" marker-start="url(#arrow)" d="M430,145 L262,145"></path>
+
+    <!-- Gateway -> Providers -->
+    <path class="edge" marker-end="url(#arrow)" d="M770,150 L860,150"></path>
+
+    <!-- Gateway -> trunk -> Kafka -->
+    <path class="edge" d="M600,180 L600,215"></path>
+    <path class="edge" d="M600,215 L480,215"></path>
+    <path class="edge" marker-end="url(#arrow)" d="M480,215 L480,240"></path>
+
+    <!-- Gateway -> trunk -> Prometheus -->
+    <path class="edge" d="M600,215 L735,215"></path>
+    <path class="edge" marker-end="url(#arrow)" d="M735,215 L735,240"></path>
+
+    <!-- Kafka -> Consumer -->
+    <path class="edge" marker-end="url(#arrow)" d="M480,296 L480,331"></path>
+    <!-- Consumer -> Postgres -->
+    <path class="edge" marker-end="url(#arrow)" d="M480,382 L480,417"></path>
+
+    <!-- Prometheus -> Grafana -->
+    <path class="edge" marker-end="url(#arrow)" d="M735,291 L735,326"></path>
+
+    <!-- ===== EDGE LABELS ===== -->
+    <g>
+      <rect class="edge-label-bg" x="606" y="82" width="150" height="16"></rect>
+      <text class="edge-label" x="606" y="94">HTTP POST /v1/chat</text>
+
+      <rect class="edge-label-bg" x="272" y="128" width="150" height="16"></rect>
+      <text class="edge-label" x="272" y="140">cache lookup / rate limit</text>
+
+      <rect class="edge-label-bg" x="795" y="133" width="42" height="16"></rect>
+      <text class="edge-label" x="797" y="145">routes</text>
+
+      <rect class="edge-label-bg" x="330" y="203" width="145" height="16"></rect>
+      <text class="edge-label" x="330" y="215">emit event (async)</text>
+
+      <rect class="edge-label-bg" x="665" y="203" width="130" height="16"></rect>
+      <text class="edge-label" x="665" y="215">expose /metrics</text>
+
+      <rect class="edge-label-bg" x="486" y="306" width="90" height="16"></rect>
+      <text class="edge-label" x="486" y="318">consume</text>
+
+      <rect class="edge-label-bg" x="486" y="392" width="90" height="16"></rect>
+      <text class="edge-label" x="486" y="404">write log</text>
+
+      <rect class="edge-label-bg" x="741" y="301" width="90" height="16"></rect>
+      <text class="edge-label" x="741" y="313">dashboards</text>
+    </g>
+
+    <!-- ===== NODES ===== -->
+    <!-- Client -->
+    <g>
+      <rect x="500" y="20" width="200" height="50" rx="8" fill="#475569"></rect>
+      <text class="box-title" x="600" y="50" text-anchor="middle">Client / App</text>
+    </g>
+
+    <!-- Gateway (core) -->
+    <g>
+      <rect x="430" y="108" width="340" height="72" rx="8" fill="#2563eb"></rect>
+      <text class="box-title" x="600" y="140" text-anchor="middle">FastAPI LLM Gateway</text>
+      <text class="box-sub" x="600" y="158" text-anchor="middle">auth · routing · retry/fallback · cost calc</text>
+    </g>
+
+    <!-- Redis -->
+    <g>
+      <rect x="40" y="108" width="222" height="72" rx="8" fill="#be123c"></rect>
+      <text class="box-title" x="151" y="138" text-anchor="middle">Redis</text>
+      <text class="box-sub" x="151" y="156" text-anchor="middle">prompt cache + rate limiting</text>
+    </g>
+
+    <!-- Providers container -->
+    <g>
+      <rect x="860" y="90" width="300" height="180" rx="10" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4,3"></rect>
+      <text class="container-label" x="1010" y="82" text-anchor="middle">Model Providers</text>
+      <rect x="878" y="106" width="264" height="42" rx="6" fill="#7c3aed"></rect>
+      <text class="box-title" x="1010" y="132" text-anchor="middle">OpenAI adapter</text>
+      <rect x="878" y="154" width="264" height="42" rx="6" fill="#7c3aed"></rect>
+      <text class="box-title" x="1010" y="180" text-anchor="middle">Anthropic adapter</text>
+      <rect x="878" y="202" width="264" height="42" rx="6" fill="#7c3aed"></rect>
+      <text class="box-title" x="1010" y="228" text-anchor="middle">Ollama (local) adapter</text>
+    </g>
+
+    <!-- Kafka / Redpanda -->
+    <g>
+      <rect x="350" y="240" width="260" height="56" rx="8" fill="#0d9488"></rect>
+      <text class="box-title" x="480" y="264" text-anchor="middle">Kafka / Redpanda</text>
+      <text class="box-sub" x="480" y="282" text-anchor="middle">topic: request-events</text>
+    </g>
+
+    <!-- Consumer -->
+    <g>
+      <rect x="350" y="331" width="260" height="51" rx="8" fill="#0d9488" opacity="0.75"></rect>
+      <text class="box-title" x="480" y="361" text-anchor="middle">Kafka Consumer</text>
+    </g>
+
+    <!-- Postgres -->
+    <g>
+      <rect x="350" y="417" width="260" height="58" rx="8" fill="#4f46e5"></rect>
+      <text class="box-title" x="480" y="442" text-anchor="middle">Postgres</text>
+      <text class="box-sub" x="480" y="460" text-anchor="middle">cost &amp; usage log</text>
+    </g>
+
+    <!-- Prometheus -->
+    <g>
+      <rect x="640" y="240" width="190" height="51" rx="8" fill="#b45309"></rect>
+      <text class="box-title" x="735" y="270" text-anchor="middle">Prometheus</text>
+    </g>
+
+    <!-- Grafana -->
+    <g>
+      <rect x="640" y="326" width="190" height="58" rx="8" fill="#b45309" opacity="0.75"></rect>
+      <text class="box-title" x="735" y="351" text-anchor="middle">Grafana</text>
+      <text class="box-sub" x="735" y="369" text-anchor="middle">cost/latency/cache-hit</text>
+    </g>
+
+    <!-- ===== LEGEND ===== -->
+    <g transform="translate(40, 500)">
+      <text class="container-label" x="0" y="0" fill="#0f172a">Component categories</text>
+      <g transform="translate(0, 16)">
+        <rect class="legend-swatch" width="14" height="14" fill="#475569"></rect>
+        <text class="legend-text" x="20" y="11">Client</text>
+
+        <rect class="legend-swatch" x="110" width="14" height="14" fill="#2563eb"></rect>
+        <text class="legend-text" x="130" y="11">Core gateway</text>
+
+        <rect class="legend-swatch" x="250" width="14" height="14" fill="#7c3aed"></rect>
+        <text class="legend-text" x="270" y="11">Model providers</text>
+
+        <rect class="legend-swatch" x="410" width="14" height="14" fill="#be123c"></rect>
+        <text class="legend-text" x="430" y="11">Cache / rate-limit</text>
+
+        <rect class="legend-swatch" x="580" width="14" height="14" fill="#0d9488"></rect>
+        <text class="legend-text" x="600" y="11">Event streaming</text>
+
+        <rect class="legend-swatch" x="740" width="14" height="14" fill="#4f46e5"></rect>
+        <text class="legend-text" x="760" y="11">Storage</text>
+
+        <rect class="legend-swatch" x="850" width="14" height="14" fill="#b45309"></rect>
+        <text class="legend-text" x="870" y="11">Observability</text>
+      </g>
+    </g>
+  </svg>
+</div>
+</body>
+</html>
