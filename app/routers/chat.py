@@ -2,8 +2,9 @@ import json
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import settings
 from app.providers import Provider, ProviderError, get_provider
@@ -12,13 +13,28 @@ from app.schemas import ChatCompletionRequest
 router = APIRouter(tags=["chat"])
 
 
-def require_api_key(authorization: str | None = Header(default=None)) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing bearer API key")
-    key = authorization.removeprefix("Bearer ").strip()
-    if key not in settings.valid_api_keys:
-        raise HTTPException(status_code=401, detail="Invalid API key")
-    return key
+# Declaring the key as a bearer security scheme (instead of reading the
+# Authorization header by hand) gives /docs a working "Authorize" button.
+# auto_error=False lets us return our own 401 messages.
+bearer = HTTPBearer(auto_error=False, description="Gateway API key, e.g. dev-local-key")
+
+
+def require_api_key(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> str:
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing bearer API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if credentials.credentials not in settings.valid_api_keys:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return credentials.credentials
 
 
 def _upstream_error(exc: ProviderError) -> HTTPException:

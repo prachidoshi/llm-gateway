@@ -67,6 +67,25 @@ def test_health():
     assert resp.json() == {"status": "ok"}
 
 
+def test_root_redirects_to_docs():
+    resp = client.get("/", follow_redirects=False)
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/docs"
+
+
+def test_openapi_declares_bearer_auth():
+    schemes = client.get("/openapi.json").json()["components"]["securitySchemes"]
+    assert schemes["HTTPBearer"]["scheme"] == "bearer"
+
+
+def test_chat_completions_rejects_wrong_key(fake):
+    resp = client.post(
+        "/v1/chat/completions", headers={"Authorization": "Bearer nope"}, json=BODY
+    )
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Invalid API key"
+
+
 def test_chat_completions_requires_auth(fake):
     resp = client.post("/v1/chat/completions", json=BODY)
     assert resp.status_code == 401
