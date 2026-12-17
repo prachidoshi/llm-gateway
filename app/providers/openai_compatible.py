@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -45,6 +46,26 @@ class OpenAICompatibleProvider(Provider):
                 self.name, resp.text[:500], status_code=resp.status_code
             )
         return resp.json()
+
+    async def stream_chat(self, request: ChatCompletionRequest) -> AsyncIterator[bytes]:
+        payload = request.model_dump(exclude_none=True)
+        try:
+            # client.stream() keeps the connection open and hands us the body
+            # piece by piece instead of waiting for the whole answer.
+            async with self._client.stream(
+                "POST", "/chat/completions", json=payload
+            ) as resp:
+                if resp.status_code >= 400:
+                    body = (await resp.aread()).decode(errors="replace")
+                    raise ProviderError(
+                        self.name, body[:500], status_code=resp.status_code
+                    )
+                async for chunk in resp.aiter_bytes():
+                    yield chunk
+        except httpx.TimeoutException as exc:
+            raise ProviderError(self.name, "request timed out") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(self.name, f"stream failed: {exc}") from exc
 
     async def aclose(self) -> None:
         await self._client.aclose()

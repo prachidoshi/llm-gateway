@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ class FakeProvider(Provider):
 
     def __init__(self, fail: bool = False):
         self.fail = fail
+        self.fail_mid_stream = False
         self.last_request: ChatCompletionRequest | None = None
 
     async def chat(self, request: ChatCompletionRequest) -> dict[str, Any]:
@@ -35,6 +37,17 @@ class FakeProvider(Provider):
             ],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         }
+
+
+    async def stream_chat(self, request: ChatCompletionRequest) -> AsyncIterator[bytes]:
+        self.last_request = request
+        if self.fail:
+            raise ProviderError(self.name, "connection refused")
+        yield b'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
+        if self.fail_mid_stream:
+            raise ProviderError(self.name, "connection dropped")
+        yield b'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+        yield b"data: [DONE]\n\n"
 
 
 @pytest.fixture
@@ -79,8 +92,33 @@ def test_chat_completions_maps_provider_failure_to_502(fake):
     assert "connection refused" in resp.json()["detail"]
 
 
-def test_chat_completions_streaming_not_supported_yet(fake):
-    resp = client.post(
-        "/v1/chat/completions", headers=AUTH, json={**BODY, "stream": True}
+STREAM_BODY = {**BODY, "stream": True}
+
+
+def test_streaming_relays_chunks_in_order(fake):
+    resp = client.post("/v1/chat/completions", headers=AUTH, json=STREAM_BODY)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/event-stream")
+    assert resp.text == (
+        'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+        "data: [DONE]\n\n"
     )
-    assert resp.status_code == 501
+    assert fake.last_request.stream is True
+
+
+def test_streaming_error_before_first_chunk_returns_502(fake):
+    fake.fail = True
+    resp = client.post("/v1/chat/completions", headers=AUTH, json=STREAM_BODY)
+    assert resp.status_code == 502
+    assert "connection refused" in resp.json()["detail"]
+
+
+def test_streaming_error_mid_stream_sends_error_event(fake):
+    fake.fail_mid_stream = True
+    resp = client.post("/v1/chat/completions", headers=AUTH, json=STREAM_BODY)
+    assert resp.status_code == 200  # already sent before the failure
+    events = [e for e in resp.text.split("\n\n") if e]
+    assert events[0].startswith('data: {"choices"')
+    assert '"type": "upstream_error"' in events[-1]
+    assert "connection dropped" in events[-1]
