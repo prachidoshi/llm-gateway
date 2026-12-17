@@ -1,6 +1,9 @@
+from typing import Annotated, Any
+
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app.config import settings
+from app.providers import Provider, ProviderError, get_provider
 from app.schemas import ChatCompletionRequest
 
 router = APIRouter(tags=["chat"])
@@ -16,9 +19,19 @@ def require_api_key(authorization: str | None = Header(default=None)) -> str:
 
 
 @router.post("/v1/chat/completions")
-def create_chat_completion(request: ChatCompletionRequest, _api_key: str = Depends(require_api_key)):
-    # Provider routing, fallback, caching, and cost tracking land in later phases.
-    raise HTTPException(
-        status_code=501,
-        detail=f"Request validated for model='{request.model}'. Provider routing not implemented yet (Phase 1).",
-    )
+async def create_chat_completion(
+    request: ChatCompletionRequest,
+    _api_key: Annotated[str, Depends(require_api_key)],
+    provider: Annotated[Provider, Depends(get_provider)],
+) -> dict[str, Any]:
+    if request.stream:
+        raise HTTPException(status_code=501, detail="Streaming is not supported yet.")
+
+    try:
+        # Passthrough: the provider's OpenAI-format response is returned unchanged.
+        return await provider.chat(request)
+    except ProviderError as exc:
+        # Basic mapping for now; finer-grained error handling comes later.
+        raise HTTPException(
+            status_code=502, detail=f"Upstream provider error: {exc}"
+        ) from exc

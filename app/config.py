@@ -4,6 +4,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Upstream provider. Defaults target a local Ollama; any OpenAI-compatible
+    # server works (vLLM, or OpenAI with base_url=https://api.openai.com/v1).
+    provider_name: str = "ollama"
+    provider_base_url: str = "http://localhost:11434/v1"
+    provider_api_key: str = ""  # Ollama ignores it; OpenAI needs it
+    provider_timeout_s: float = 60.0
+
     openai_api_key: str = ""
     anthropic_api_key: str = ""
 
