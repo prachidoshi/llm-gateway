@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import settings
+from app.errors import error_body
 from app.providers import Provider, ProviderError, get_provider
 from app.schemas import ChatCompletionRequest
 
@@ -37,11 +38,6 @@ def require_api_key(
     return credentials.credentials
 
 
-def _upstream_error(exc: ProviderError) -> HTTPException:
-    # Basic mapping for now; finer-grained error handling comes later.
-    return HTTPException(status_code=502, detail=f"Upstream provider error: {exc}")
-
-
 async def _relay(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     """Send the already-received first chunk, then the rest as it arrives.
 
@@ -53,8 +49,7 @@ async def _relay(first: bytes, rest: AsyncIterator[bytes]) -> AsyncIterator[byte
         async for chunk in rest:
             yield chunk
     except ProviderError as exc:
-        error = {"error": {"message": str(exc), "type": "upstream_error"}}
-        yield f"data: {json.dumps(error)}\n\n".encode()
+        yield f"data: {json.dumps(error_body(exc))}\n\n".encode()
 
 
 @router.post("/v1/chat/completions", response_model=None)
@@ -67,20 +62,17 @@ async def create_chat_completion(
         chunks = provider.stream_chat(request)
         try:
             # Wait for the first chunk before answering, so errors that happen
-            # up front (bad model, provider down) still get a proper status code.
+            # up front (bad model, provider down) still get a proper status
+            # code from the ProviderError handler in app/errors.py.
             first = await anext(chunks)
         except StopAsyncIteration:
             first = b""
-        except ProviderError as exc:
-            raise _upstream_error(exc) from exc
         return StreamingResponse(
             _relay(first, chunks),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    try:
-        # Passthrough: the provider's OpenAI-format response is returned unchanged.
-        return await provider.chat(request)
-    except ProviderError as exc:
-        raise _upstream_error(exc) from exc
+    # Passthrough: the provider's OpenAI-format response is returned unchanged.
+    # A ProviderError is turned into the right status by app/errors.py.
+    return await provider.chat(request)

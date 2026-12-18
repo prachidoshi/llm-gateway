@@ -23,7 +23,7 @@ class FakeProvider(Provider):
     async def chat(self, request: ChatCompletionRequest) -> dict[str, Any]:
         self.last_request = request
         if self.fail:
-            raise ProviderError(self.name, "connection refused")
+            raise ProviderError(self.name, "connection refused", kind="connection")
         return {
             "id": "chatcmpl-1",
             "object": "chat.completion",
@@ -42,10 +42,10 @@ class FakeProvider(Provider):
     async def stream_chat(self, request: ChatCompletionRequest) -> AsyncIterator[bytes]:
         self.last_request = request
         if self.fail:
-            raise ProviderError(self.name, "connection refused")
+            raise ProviderError(self.name, "connection refused", kind="connection")
         yield b'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n'
         if self.fail_mid_stream:
-            raise ProviderError(self.name, "connection dropped")
+            raise ProviderError(self.name, "connection dropped", kind="connection")
         yield b'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
         yield b"data: [DONE]\n\n"
 
@@ -86,6 +86,20 @@ def test_chat_completions_rejects_wrong_key(fake):
     assert resp.json()["detail"] == "Invalid API key"
 
 
+def test_docs_example_body_is_a_working_request():
+    schema = client.get("/openapi.json").json()["components"]["schemas"]
+    example = schema["ChatCompletionRequest"]["examples"][0]
+    assert example["model"] == "llama3.2"
+    assert "max_tokens" not in example
+
+
+def test_max_tokens_must_be_positive(fake):
+    resp = client.post(
+        "/v1/chat/completions", headers=AUTH, json={**BODY, "max_tokens": 0}
+    )
+    assert resp.status_code == 422
+
+
 def test_chat_completions_requires_auth(fake):
     resp = client.post("/v1/chat/completions", json=BODY)
     assert resp.status_code == 401
@@ -108,7 +122,8 @@ def test_chat_completions_maps_provider_failure_to_502(fake):
     fake.fail = True
     resp = client.post("/v1/chat/completions", headers=AUTH, json=BODY)
     assert resp.status_code == 502
-    assert "connection refused" in resp.json()["detail"]
+    assert resp.json()["error"]["type"] == "upstream_unavailable"
+    assert "connection refused" in resp.json()["error"]["message"]
 
 
 STREAM_BODY = {**BODY, "stream": True}
@@ -130,7 +145,8 @@ def test_streaming_error_before_first_chunk_returns_502(fake):
     fake.fail = True
     resp = client.post("/v1/chat/completions", headers=AUTH, json=STREAM_BODY)
     assert resp.status_code == 502
-    assert "connection refused" in resp.json()["detail"]
+    assert resp.json()["error"]["type"] == "upstream_unavailable"
+    assert "connection refused" in resp.json()["error"]["message"]
 
 
 def test_streaming_error_mid_stream_sends_error_event(fake):
@@ -139,5 +155,5 @@ def test_streaming_error_mid_stream_sends_error_event(fake):
     assert resp.status_code == 200  # already sent before the failure
     events = [e for e in resp.text.split("\n\n") if e]
     assert events[0].startswith('data: {"choices"')
-    assert '"type": "upstream_error"' in events[-1]
+    assert '"type": "upstream_unavailable"' in events[-1]
     assert "connection dropped" in events[-1]

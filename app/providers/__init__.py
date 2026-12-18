@@ -19,6 +19,7 @@ def build_provider() -> Provider:
         base_url=settings.provider_base_url,
         api_key=settings.provider_api_key,
         timeout_s=settings.provider_timeout_s,
+        connect_timeout_s=settings.provider_connect_timeout_s,
     )
 
 

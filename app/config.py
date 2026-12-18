@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     provider_name: str = "ollama"
     provider_base_url: str = "http://localhost:11434/v1"
     provider_api_key: str = ""  # Ollama ignores it; OpenAI needs it
-    provider_timeout_s: float = 60.0
+    provider_timeout_s: float = 60.0  # max wait for an answer (or between stream chunks)
+    provider_connect_timeout_s: float = 5.0  # fail fast when the provider is down
 
     openai_api_key: str = ""
     anthropic_api_key: str = ""

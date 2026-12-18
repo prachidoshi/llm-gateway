@@ -102,5 +102,6 @@ def test_stream_chat_connection_failure_raises_provider_error():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
 
-    with pytest.raises(ProviderError, match="stream failed"):
+    with pytest.raises(ProviderError, match="could not reach provider") as info:
         asyncio.run(collect(make_provider(handler)))
+    assert info.value.kind == "connection"

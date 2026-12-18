@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -20,15 +21,18 @@ class OpenAICompatibleProvider(Provider):
         base_url: str,
         api_key: str = "",
         timeout_s: float = 60.0,
+        connect_timeout_s: float = 5.0,
         transport: httpx.AsyncBaseTransport | None = None,  # injected in tests
     ):
         self.name = name
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # One shared client = connection pooling across requests.
+        # A short connect timeout makes "provider is down" fail fast; the longer
+        # timeout covers slow generations (for streams: the gap between chunks).
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=headers,
-            timeout=timeout_s,
+            timeout=httpx.Timeout(timeout_s, connect=connect_timeout_s),
             transport=transport,
         )
 
@@ -36,15 +40,11 @@ class OpenAICompatibleProvider(Provider):
         payload = request.model_dump(exclude_none=True)
         try:
             resp = await self._client.post("/chat/completions", json=payload)
-        except httpx.TimeoutException as exc:
-            raise ProviderError(self.name, "request timed out") from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(self.name, f"could not reach provider: {exc}") from exc
+            raise self._transport_error(exc) from exc
 
         if resp.status_code >= 400:
-            raise ProviderError(
-                self.name, resp.text[:500], status_code=resp.status_code
-            )
+            raise self._status_error(resp.status_code, resp.content, resp.headers)
         return resp.json()
 
     async def stream_chat(self, request: ChatCompletionRequest) -> AsyncIterator[bytes]:
@@ -56,16 +56,52 @@ class OpenAICompatibleProvider(Provider):
                 "POST", "/chat/completions", json=payload
             ) as resp:
                 if resp.status_code >= 400:
-                    body = (await resp.aread()).decode(errors="replace")
-                    raise ProviderError(
-                        self.name, body[:500], status_code=resp.status_code
-                    )
+                    raw = await resp.aread()
+                    raise self._status_error(resp.status_code, raw, resp.headers)
                 async for chunk in resp.aiter_bytes():
                     yield chunk
-        except httpx.TimeoutException as exc:
-            raise ProviderError(self.name, "request timed out") from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(self.name, f"stream failed: {exc}") from exc
+            raise self._transport_error(exc) from exc
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    def _transport_error(self, exc: httpx.HTTPError) -> ProviderError:
+        """The request never got a complete answer: too slow, or no connection."""
+        if isinstance(exc, httpx.TimeoutException):
+            return ProviderError(self.name, "request timed out", kind="timeout")
+        if isinstance(exc, httpx.ConnectError):
+            return ProviderError(
+                self.name, f"could not reach provider: {exc}", kind="connection"
+            )
+        return ProviderError(
+            self.name, f"connection to provider failed: {exc}", kind="connection"
+        )
+
+    def _status_error(
+        self, status: int, raw: bytes, headers: httpx.Headers
+    ) -> ProviderError:
+        """The provider answered, but with an error status."""
+        text = raw.decode(errors="replace")
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            body = None
+
+        # OpenAI-style bodies look like {"error": {"message": "..."}}.
+        message = text[:500]
+        if body and isinstance(body.get("error"), dict):
+            message = str(body["error"].get("message", message))
+        elif body and isinstance(body.get("error"), str):
+            message = body["error"]
+
+        return ProviderError(
+            self.name,
+            message,
+            kind="upstream",
+            status_code=status,
+            body=body,
+            retry_after=headers.get("retry-after"),
+        )

@@ -1,18 +1,38 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 from app.schemas import ChatCompletionRequest
 
+ErrorKind = Literal["timeout", "connection", "upstream"]
+
 
 class ProviderError(Exception):
-    """Raised when an upstream provider fails or can't be reached."""
+    """Raised when an upstream provider fails or can't be reached.
 
-    def __init__(self, provider: str, message: str, status_code: int | None = None):
+    kind tells the gateway what went wrong:
+      - "timeout":    the provider took too long
+      - "connection": the provider could not be reached at all
+      - "upstream":   the provider answered with an error status (status_code)
+    """
+
+    def __init__(
+        self,
+        provider: str,
+        message: str,
+        *,
+        kind: ErrorKind = "upstream",
+        status_code: int | None = None,
+        body: dict[str, Any] | None = None,
+        retry_after: str | None = None,
+    ):
         super().__init__(f"{provider}: {message}")
         self.provider = provider
         self.message = message
+        self.kind = kind
         self.status_code = status_code
+        self.body = body  # the provider's JSON error body, when it sent one
+        self.retry_after = retry_after
 
 
 class Provider(ABC):

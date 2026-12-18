@@ -9,10 +9,23 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
+    # Shown as the ready-to-run example body on /docs.
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "model": "llama3.2",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "stream": False,
+                }
+            ]
+        }
+    }
+
     model: str = Field(..., description="Model name, e.g. gpt-4o-mini, claude-3-5-sonnet, llama3")
     messages: list[ChatMessage]
     temperature: float = 1.0
-    max_tokens: int | None = None
+    max_tokens: int | None = Field(default=None, ge=1)
     stream: bool = False
 
 

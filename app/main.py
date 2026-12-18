@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
-from app.providers import build_provider
+from app.errors import provider_error_handler
+from app.providers import ProviderError, build_provider
 from app.routers import chat
 
 
@@ -22,6 +23,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_exception_handler(ProviderError, provider_error_handler)
 app.include_router(chat.router)
 
 
